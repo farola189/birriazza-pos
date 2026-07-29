@@ -43,18 +43,22 @@ def cargar_ventas():
         df.columns = [c.strip() for c in df.columns]
         if "Total" in df.columns:
             df["Total"] = pd.to_numeric(df["Total"], errors="coerce").fillna(0)
+        if "Propina" in df.columns:
+            df["Propina"] = pd.to_numeric(df["Propina"], errors="coerce").fillna(0)
         return df
     except Exception:
-        return pd.DataFrame(columns=["Fecha", "Hora", "Mesa", "Items", "Total"])
+        return pd.DataFrame(columns=["Fecha", "Hora", "Mesa", "Items", "Consumo", "Propina", "Total"])
 
 # Función para enviar venta a Google Sheets
-def enviar_venta_a_sheets(fecha, hora, mesa, items, total):
+def enviar_venta_a_sheets(fecha, hora, mesa, items, consumo, propina, total):
     try:
         params = {
             "fecha": fecha,
             "hora": hora,
             "mesa": mesa,
             "items": items,
+            "consumo": consumo,
+            "propina": propina,
             "total": total
         }
         requests.get(WEB_APP_URL, params=params, timeout=5)
@@ -121,17 +125,28 @@ with col_izq:
         df_resumen = pd.DataFrame(resumen_cliente)
         st.table(df_resumen)
         
-        total_mesa = df_orden["Subtotal"].sum()
-        st.markdown(f"### **Total Mesa Completa: ${total_mesa:.2f}**")
+        consumo_mesa = df_orden["Subtotal"].sum()
+        st.markdown(f"### **Consumo Total Mesa: ${consumo_mesa:.2f}**")
         
         st.subheader("💵 Cobrar Mesa")
-        pago_cliente = st.number_input("¿Con cuánto pagan?", min_value=0.0, value=float(total_mesa), step=5.0, key=f"pago_{mesa_activa}")
         
-        if pago_cliente >= total_mesa:
-            cambio = pago_cliente - total_mesa
+        col_cobro1, col_cobro2 = st.columns(2)
+        with col_cobro1:
+            propina = st.number_input("🎁 Propina ($):", min_value=0.0, value=0.0, step=5.0, key=f"propina_{mesa_activa}")
+        
+        total_a_cobrar = consumo_mesa + propina
+        
+        with col_cobro2:
+            pago_cliente = st.number_input("💵 Pagan con ($):", min_value=0.0, value=float(total_a_cobrar), step=5.0, key=f"pago_{mesa_activa}")
+        
+        if propina > 0:
+            st.info(f"Subtotal: ${consumo_mesa:.2f} + Propina: ${propina:.2f} = **Total a pagar: ${total_a_cobrar:.2f}**")
+
+        if pago_cliente >= total_a_cobrar:
+            cambio = pago_cliente - total_a_cobrar
             st.success(f"💰 **Cambio a entregar: ${cambio:.2f}**")
         else:
-            st.warning(f"⚠️ Faltan ${total_mesa - pago_cliente:.2f}")
+            st.warning(f"⚠️ Faltan ${total_a_cobrar - pago_cliente:.2f}")
 
         col_b1, col_b2 = st.columns(2)
         with col_b1:
@@ -141,8 +156,8 @@ with col_izq:
                 hora_str = ahora.strftime("%I:%M %p")
                 total_items = int(sum(item["Cantidad"] for item in orden_actual))
                 
-                # Enviar directo a Google Sheets
-                enviar_venta_a_sheets(fecha_str, hora_str, mesa_activa, total_items, total_mesa)
+                # Enviar directo a Google Sheets (incluye propina)
+                enviar_venta_a_sheets(fecha_str, hora_str, mesa_activa, total_items, consumo_mesa, propina, total_a_cobrar)
                 
                 st.session_state.mesas[mesa_activa] = []
                 st.success(f"¡Cuenta de {mesa_activa} cobrada con éxito!")
@@ -172,13 +187,16 @@ with col_der:
         else:
             df_filtrado = df_ventas
             
-        st.dataframe(df_filtrado[["Fecha", "Hora", "Mesa", "Items", "Total"]], use_container_width=True)
+        st.dataframe(df_filtrado, use_container_width=True)
         
-        m1, m2 = st.columns(2)
+        m1, m2, m3 = st.columns(3)
         with m1:
             total_sel = pd.to_numeric(df_filtrado['Total'], errors='coerce').sum()
             st.metric("Total Selección/Día", f"${total_sel:.2f}")
         with m2:
+            propina_sel = pd.to_numeric(df_filtrado['Propina'], errors='coerce').sum() if "Propina" in df_filtrado.columns else 0.0
+            st.metric("Propinas del Día", f"${propina_sel:.2f}")
+        with m3:
             st.metric("Cuentas Cobradas", f"{len(df_filtrado)}")
             
         st.markdown("---")
