@@ -4,14 +4,14 @@ from datetime import datetime
 import altair as alt
 import requests
 
-st.set_page_config(page_title="Birriazza POS", layout="wide")
+st.set_page_config(page_title="Birriazza POS & Cocina", layout="wide")
 
 # Configuración de Google Sheets / Apps Script
 SHEET_ID = "1crQcJDKTY3FTDVNr_WDFIw0vhiBGlyqd-9twge_iMAI"
 CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv"
 WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzvRCiNJ1cF2To_GdpF6B4uaVQI7vhoroWZ_mP5sMj8k5PAE4KtpP-uxNZFp2YVK7DB/exec"
 
-st.title("🌮 Birriazza - Punto de Venta")
+st.title("🌮 Birriazza - Punto de Venta y Comandas")
 
 # Menú y precios
 menu = {
@@ -49,10 +49,11 @@ def cargar_ventas():
     except Exception:
         return pd.DataFrame(columns=["Fecha", "Hora", "Mesa", "Items", "Consumo", "Propina", "Total"])
 
-# Función para enviar venta a Google Sheets
+# Función 1: Registrar venta cerrada en caja
 def enviar_venta_a_sheets(fecha, hora, mesa, items, consumo, propina, total):
     try:
         params = {
+            "accion": "venta",
             "fecha": fecha,
             "hora": hora,
             "mesa": mesa,
@@ -65,10 +66,27 @@ def enviar_venta_a_sheets(fecha, hora, mesa, items, consumo, propina, total):
     except Exception:
         pass
 
+# Función 2: Registrar comanda detallada para la COCINA con NOTAS
+def enviar_comanda_a_cocina(hora, mesa, cliente, producto, cantidad, notas):
+    try:
+        params = {
+            "accion": "comanda",
+            "hora": hora,
+            "mesa": mesa,
+            "cliente": cliente,
+            "producto": producto,
+            "cantidad": cantidad,
+            "notas": notas,
+            "estado": "En preparación"
+        }
+        requests.get(WEB_APP_URL, params=params, timeout=5)
+    except Exception:
+        pass
+
 col_izq, col_der = st.columns([1.1, 0.9])
 
 with col_izq:
-    st.header("1. Anotar Pedido")
+    st.header("1. Anotar Pedido (Mando a Cocina)")
     
     c1, c2 = st.columns(2)
     with c1:
@@ -76,33 +94,34 @@ with col_izq:
     with c2:
         cliente_activo = st.selectbox("👤 Cliente / Persona:", [f"Cliente {i}" for i in range(1, 7)])
     
-    col_p1, col_p2 = st.columns(2)
+    col_p1, col_p2 = st.columns([2, 1])
     with col_p1:
         producto = st.selectbox("Producto:", list(menu.keys()))
     with col_p2:
         cantidad = st.number_input("Cantidad:", min_value=1, value=1, step=1)
+        
+    # Campo de especificaciones / notas especiales
+    notas_especiales = st.text_input("📝 Especificaciones (ej. Sin cebolla, bien dorado):", value="")
     
-    if st.button(f"➕ Agregar a {cliente_activo} ({mesa_activa})", use_container_width=True):
+    if st.button(f"➕ Mandar pedido a {cliente_activo} ({mesa_activa})", use_container_width=True):
         precio = menu[producto]
+        ahora = datetime.now()
+        hora_str = ahora.strftime("%I:%M %p")
         
-        encontrado = False
-        for item in st.session_state.mesas[mesa_activa]:
-            if item["Cliente"] == cliente_activo and item["Producto"] == producto:
-                item["Cantidad"] += cantidad
-                item["Subtotal"] = item["Cantidad"] * precio
-                encontrado = True
-                break
-        
-        if not encontrado:
-            st.session_state.mesas[mesa_activa].append({
-                "Cliente": cliente_activo,
-                "Producto": producto,
-                "Cantidad": cantidad,
-                "Precio Unitario": precio,
-                "Subtotal": precio * cantidad
-            })
+        # Guardar en memoria local de la app
+        st.session_state.mesas[mesa_activa].append({
+            "Cliente": cliente_activo,
+            "Producto": producto,
+            "Cantidad": cantidad,
+            "Notas": notas_especiales if notas_especiales else "-",
+            "Precio Unitario": precio,
+            "Subtotal": precio * cantidad
+        })
             
-        st.success(f"Agregado {cantidad}x {producto} para {cliente_activo} en {mesa_activa}")
+        # Enviar comanda detallada a Google Sheets
+        enviar_comanda_a_cocina(hora_str, mesa_activa, cliente_activo, producto, cantidad, notas_especiales)
+        
+        st.success(f"👨‍🍳 ¡Enviado a cocina! {cantidad}x {producto} ({notas_especiales or 'Normal'}) para {cliente_activo}")
 
     st.markdown("---")
     st.header(f"📋 Cuenta de: {mesa_activa}")
@@ -114,11 +133,15 @@ with col_izq:
         
         resumen_cliente = []
         for cli, group in df_orden.groupby("Cliente"):
-            pedidos_str = ", ".join([f"{int(r['Cantidad'])}x {r['Producto']}" for _, r in group.iterrows()])
+            pedidos_lista = []
+            for _, r in group.iterrows():
+                nota_str = f" ({r['Notas']})" if r['Notas'] != "-" else ""
+                pedidos_lista.append(f"{int(r['Cantidad'])}x {r['Producto']}{nota_str}")
+                
             subtotal_cli = group["Subtotal"].sum()
             resumen_cliente.append({
                 "Cliente": cli,
-                "Consumo / Pedido": pedidos_str,
+                "Consumo / Pedido": ", ".join(pedidos_lista),
                 "Total Cliente": f"${subtotal_cli:.2f}"
             })
             
@@ -156,7 +179,7 @@ with col_izq:
                 hora_str = ahora.strftime("%I:%M %p")
                 total_items = int(sum(item["Cantidad"] for item in orden_actual))
                 
-                # Enviar directo a Google Sheets (incluye propina)
+                # Enviar reporte de venta a la hoja de caja
                 enviar_venta_a_sheets(fecha_str, hora_str, mesa_activa, total_items, consumo_mesa, propina, total_a_cobrar)
                 
                 st.session_state.mesas[mesa_activa] = []
