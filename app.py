@@ -2,8 +2,14 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime
 import altair as alt
+import requests
 
 st.set_page_config(page_title="Birriazza POS", layout="wide")
+
+# Configuración de Google Sheets / Apps Script
+SHEET_ID = "1crQcJDKTY3FTDVNr_WDFIw0vhiBGlyqd-9twge_iMAI"
+CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzvRCiNJ1cF2To_GdpF6B4uaVQI7vhoroWZ_mP5sMj8k5PAE4KtpP-uxNZFp2YVK7DB/exec"
 
 st.title("🌮 Birriazza - Punto de Venta")
 
@@ -24,24 +30,36 @@ menu = {
 # Inicialización de mesas
 if "mesas" not in st.session_state:
     st.session_state.mesas = {
-        "Mesa 1": [],
-        "Mesa 2": [],
-        "Mesa 3": [],
-        "Mesa 4": [],
-        "Mesa 5": [],
-        "Mesa 6": [],
-        "Mesa 7": [],
-        "Mesa 8": [],
-        "Mesa 9": [],
-        "Mesa 10": [],
-        "Para Llevar 1": [],
-        "Para Llevar 2": [],
-        "Para Llevar 3": []
+        f"Mesa {i}": [] for i in range(1, 11)
     }
+    st.session_state.mesas.update({
+        f"Para Llevar {i}": [] for i in range(1, 4)
+    })
 
-# Historial general acumulado de ventas
-if "ventas_del_dia" not in st.session_state:
-    st.session_state.ventas_del_dia = []
+# Cargar ventas desde la hoja de Google Sheets
+def cargar_ventas():
+    try:
+        df = pd.read_csv(CSV_URL)
+        df.columns = [c.strip() for c in df.columns]
+        if "Total" in df.columns:
+            df["Total"] = pd.to_numeric(df["Total"], errors="coerce").fillna(0)
+        return df
+    except Exception:
+        return pd.DataFrame(columns=["Fecha", "Hora", "Mesa", "Items", "Total"])
+
+# Función para enviar venta a Google Sheets
+def enviar_venta_a_sheets(fecha, hora, mesa, items, total):
+    try:
+        params = {
+            "fecha": fecha,
+            "hora": hora,
+            "mesa": mesa,
+            "items": items,
+            "total": total
+        }
+        requests.get(WEB_APP_URL, params=params, timeout=5)
+    except Exception:
+        pass
 
 col_izq, col_der = st.columns([1.1, 0.9])
 
@@ -52,7 +70,7 @@ with col_izq:
     with c1:
         mesa_activa = st.selectbox("📌 Selecciona Mesa/Pedido:", list(st.session_state.mesas.keys()))
     with c2:
-        cliente_activo = st.selectbox("👤 Cliente / Persona:", ["Cliente 1", "Cliente 2", "Cliente 3", "Cliente 4", "Cliente 5", "Cliente 6"])
+        cliente_activo = st.selectbox("👤 Cliente / Persona:", [f"Cliente {i}" for i in range(1, 7)])
     
     col_p1, col_p2 = st.columns(2)
     with col_p1:
@@ -121,14 +139,11 @@ with col_izq:
                 ahora = datetime.now()
                 fecha_str = ahora.strftime("%Y-%m-%d")
                 hora_str = ahora.strftime("%I:%M %p")
+                total_items = int(sum(item["Cantidad"] for item in orden_actual))
                 
-                st.session_state.ventas_del_dia.append({
-                    "Fecha": fecha_str,
-                    "Hora": hora_str,
-                    "Mesa": mesa_activa,
-                    "Total": total_mesa,
-                    "Items": sum(item["Cantidad"] for item in orden_actual)
-                })
+                # Enviar directo a Google Sheets
+                enviar_venta_a_sheets(fecha_str, hora_str, mesa_activa, total_items, total_mesa)
+                
                 st.session_state.mesas[mesa_activa] = []
                 st.success(f"¡Cuenta de {mesa_activa} cobrada con éxito!")
                 st.rerun()
@@ -143,34 +158,34 @@ with col_izq:
 with col_der:
     st.header("📊 Registro y Gráficas de Ventas")
     
-    if st.session_state.ventas_del_dia:
-        df_ventas = pd.DataFrame(st.session_state.ventas_del_dia)
-        
-        # Filtro de días
-        fechas_disponibles = ["Todas las fechas"] + list(df_ventas["Fecha"].unique())
+    if st.button("🔄 Actualizar / Sincronizar Ventas", use_container_width=True):
+        st.rerun()
+
+    df_ventas = cargar_ventas()
+    
+    if not df_ventas.empty and "Fecha" in df_ventas.columns:
+        fechas_disponibles = ["Todas las fechas"] + list(df_ventas["Fecha"].astype(str).unique())
         fecha_filtro = st.selectbox("📅 Filtrar ventas por fecha:", fechas_disponibles)
         
         if fecha_filtro != "Todas las fechas":
-            df_filtrado = df_ventas[df_ventas["Fecha"] == fecha_filtro]
+            df_filtrado = df_ventas[df_ventas["Fecha"].astype(str) == fecha_filtro]
         else:
             df_filtrado = df_ventas
             
         st.dataframe(df_filtrado[["Fecha", "Hora", "Mesa", "Items", "Total"]], use_container_width=True)
         
-        # Métricas de Totales
         m1, m2 = st.columns(2)
         with m1:
-            st.metric("Total Selección/Día", f"${df_filtrado['Total'].sum():.2f}")
+            total_sel = pd.to_numeric(df_filtrado['Total'], errors='coerce').sum()
+            st.metric("Total Selección/Día", f"${total_sel:.2f}")
         with m2:
             st.metric("Cuentas Cobradas", f"{len(df_filtrado)}")
             
         st.markdown("---")
         
-        # Total acumulado del fin de semana
-        gran_total = df_ventas["Total"].sum()
-        st.metric("💰 Gran Total Fin de Semana (Sáb + Dom)", f"${gran_total:.2f}")
+        gran_total = pd.to_numeric(df_ventas['Total'], errors='coerce').sum()
+        st.metric("💰 Gran Total Acumulado", f"${gran_total:.2f}")
         
-        # Gráfica de líneas estilizada
         st.subheader("📈 Evolución de Ventas por Día")
         ventas_por_fecha = df_ventas.groupby("Fecha")["Total"].sum().reset_index()
         
@@ -187,4 +202,4 @@ with col_der:
         st.altair_chart(line_chart, use_container_width=True)
         
     else:
-        st.write("Aún no hay ventas registradas en la sesión.")
+        st.write("Aún no hay ventas registradas en Google Sheets.")
