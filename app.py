@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime
+import altair as alt
 
 st.set_page_config(page_title="Birriazza POS", layout="wide")
 
@@ -20,7 +21,7 @@ menu = {
     "Agua simple": 15.0
 }
 
-# Inicialización de las 10 mesas y pedidos para llevar
+# Inicialización de mesas
 if "mesas" not in st.session_state:
     st.session_state.mesas = {
         "Mesa 1": [],
@@ -38,10 +39,11 @@ if "mesas" not in st.session_state:
         "Para Llevar 3": []
     }
 
+# Historial general acumulado de ventas
 if "ventas_del_dia" not in st.session_state:
     st.session_state.ventas_del_dia = []
 
-col_izq, col_der = st.columns([1.2, 0.8])
+col_izq, col_der = st.columns([1.1, 0.9])
 
 with col_izq:
     st.header("1. Anotar Pedido")
@@ -61,7 +63,6 @@ with col_izq:
     if st.button(f"➕ Agregar a {cliente_activo} ({mesa_activa})", use_container_width=True):
         precio = menu[producto]
         
-        # Sumar cantidad si ya existe el mismo producto para el mismo cliente
         encontrado = False
         for item in st.session_state.mesas[mesa_activa]:
             if item["Cliente"] == cliente_activo and item["Producto"] == producto:
@@ -89,7 +90,6 @@ with col_izq:
     if orden_actual:
         df_orden = pd.DataFrame(orden_actual)
         
-        # Agrupar todo por cliente para que CADA CLIENTE tenga solo UN renglón
         resumen_cliente = []
         for cli, group in df_orden.groupby("Cliente"):
             pedidos_str = ", ".join([f"{int(r['Cantidad'])}x {r['Producto']}" for _, r in group.iterrows()])
@@ -118,15 +118,19 @@ with col_izq:
         col_b1, col_b2 = st.columns(2)
         with col_b1:
             if st.button("✅ Cobrar y Cerrar Mesa", use_container_width=True):
-                hora_actual = datetime.now().strftime("%I:%M %p")
+                ahora = datetime.now()
+                fecha_str = ahora.strftime("%Y-%m-%d")
+                hora_str = ahora.strftime("%I:%M %p")
+                
                 st.session_state.ventas_del_dia.append({
+                    "Fecha": fecha_str,
+                    "Hora": hora_str,
                     "Mesa": mesa_activa,
-                    "Hora": hora_actual,
                     "Total": total_mesa,
                     "Items": sum(item["Cantidad"] for item in orden_actual)
                 })
                 st.session_state.mesas[mesa_activa] = []
-                st.success(f"¡Cuenta de {mesa_activa} cobrada!")
+                st.success(f"¡Cuenta de {mesa_activa} cobrada con éxito!")
                 st.rerun()
 
         with col_b2:
@@ -137,15 +141,50 @@ with col_izq:
         st.info(f"La cuenta de {mesa_activa} está vacía.")
 
 with col_der:
-    st.header("📊 Resumen del Día")
+    st.header("📊 Registro y Gráficas de Ventas")
+    
     if st.session_state.ventas_del_dia:
         df_ventas = pd.DataFrame(st.session_state.ventas_del_dia)
-        st.dataframe(df_ventas, use_container_width=True)
         
-        total_acumulado = df_ventas["Total"].sum()
-        total_pedidos = len(df_ventas)
+        # Filtro de días
+        fechas_disponibles = ["Todas las fechas"] + list(df_ventas["Fecha"].unique())
+        fecha_filtro = st.selectbox("📅 Filtrar ventas por fecha:", fechas_disponibles)
         
-        st.metric("Total acumulado del día", f"${total_acumulado:.2f}")
-        st.metric("Mesas / Cuentas cobradas", f"{total_pedidos}")
+        if fecha_filtro != "Todas las fechas":
+            df_filtrado = df_ventas[df_ventas["Fecha"] == fecha_filtro]
+        else:
+            df_filtrado = df_ventas
+            
+        st.dataframe(df_filtrado[["Fecha", "Hora", "Mesa", "Items", "Total"]], use_container_width=True)
+        
+        # Métricas de Totales
+        m1, m2 = st.columns(2)
+        with m1:
+            st.metric("Total Selección/Día", f"${df_filtrado['Total'].sum():.2f}")
+        with m2:
+            st.metric("Cuentas Cobradas", f"{len(df_filtrado)}")
+            
+        st.markdown("---")
+        
+        # Total acumulado del fin de semana
+        gran_total = df_ventas["Total"].sum()
+        st.metric("💰 Gran Total Fin de Semana (Sáb + Dom)", f"${gran_total:.2f}")
+        
+        # Gráfica de líneas estilizada
+        st.subheader("📈 Evolución de Ventas por Día")
+        ventas_por_fecha = df_ventas.groupby("Fecha")["Total"].sum().reset_index()
+        
+        line_chart = alt.Chart(ventas_por_fecha).mark_line(
+            point=alt.OverlayMarkDef(color="#ff4b4b", size=80),
+            color="#ff4b4b",
+            strokeWidth=3
+        ).encode(
+            x=alt.X('Fecha:N', title='Día / Fecha'),
+            y=alt.Y('Total:Q', title='Ventas ($)'),
+            tooltip=['Fecha', 'Total']
+        ).properties(height=300)
+        
+        st.altair_chart(line_chart, use_container_width=True)
+        
     else:
-        st.write("Aún no hay ventas cobradas hoy.")
+        st.write("Aún no hay ventas registradas en la sesión.")
