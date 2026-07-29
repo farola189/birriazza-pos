@@ -6,10 +6,10 @@ import requests
 
 st.set_page_config(page_title="Birriazza POS & Cocina", layout="wide")
 
-# Configuración de Google Sheets / Apps Script
+# Configuración de Google Sheets / Apps Script con la NUEVA URL
 SHEET_ID = "1crQcJDKTY3FTDVNr_WDFIw0vhiBGlyqd-9twge_iMAI"
 CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv"
-WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzvRCiNJ1cF2To_GdpF6B4uaVQI7vhoroWZ_mP5sMj8k5PAE4KtpP-uxNZFp2YVK7DB/exec"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxyA0hSX5nWnioouzrPRmF9BmHhuvFzs987u9ffJNODCmCayY5VPbgXvtftLkqLVqYH/exec"
 
 st.title("🌮 Birriazza - Punto de Venta y Comandas")
 
